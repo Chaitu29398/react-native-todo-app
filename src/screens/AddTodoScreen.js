@@ -5,6 +5,8 @@ import firestore from '@react-native-firebase/firestore';
 export default function AddTodoScreen({ navigation }) {
     const [title, setTitle] = useState('');
 
+    // Creates a new todo entry in Firestore
+    // Using server timestamps so sorting stays consistent across devices
     const addTodo = async () => {
         if (!title.trim()) return;
 
