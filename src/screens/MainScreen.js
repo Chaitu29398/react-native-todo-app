@@ -12,10 +12,11 @@ import {
     LayoutAnimation,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
-import { setFilter } from '../store/todoSlice';
+import { setFilter, setTodos } from '../store/todoSlice';
 import firestore from '@react-native-firebase/firestore';
-import { setTodos } from '../store/todoSlice';
 
+// Enable layout animation on Android explicitly
+// This is required because Android disables it by default
 if (
     Platform.OS === 'android' &&
     UIManager.setLayoutAnimationEnabledExperimental
@@ -23,19 +24,29 @@ if (
     UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
+// Helper to identify API (read-only) todos
 const isApiTodo = item => String(item.id).startsWith('api-');
 
 export default function MainScreen({ navigation }) {
 
     const dispatch = useDispatch();
+
+    // API todos are stored separately since they are read-only
     const [apiTodos, setApiTodos] = useState([]);
+
+    // Controls sorting logic (Most recent / By ID)
     const [sortBy, setSortBy] = useState('RECENT');
+
+    // Firebase todos are stored in Redux for global state access
     const { items, filter } = useSelector(state => state.todos);
 
+    // State used for edit modal
     const [editVisible, setEditVisible] = useState(false);
     const [editText, setEditText] = useState('');
     const [editingTodoId, setEditingTodoId] = useState(null);
 
+    // Fetch mock todos from API on first load
+    // These are only used for initial/demo data
     useEffect(() => {
         const fetchApiTodos = async () => {
             try {
@@ -44,6 +55,7 @@ export default function MainScreen({ navigation }) {
                 );
                 const data = await res.json();
 
+                // Normalizing API data so it matches app structure
                 const normalized = data.map(todo => ({
                     id: `api-${todo.id}`,
                     title: todo.title,
@@ -60,6 +72,8 @@ export default function MainScreen({ navigation }) {
         fetchApiTodos();
     }, []);
 
+    // Real-time listener for Firestore todos
+    // Any add/edit/delete reflects instantly in UI
     useEffect(() => {
         const unsubscribe = firestore()
             .collection('todos')
@@ -82,6 +96,8 @@ export default function MainScreen({ navigation }) {
         return unsubscribe;
     }, [dispatch]);
 
+    // Combine API + Firebase todos and apply sorting
+    // Updated todos appear on top when sorted by RECENT
     const combinedTodos = useMemo(() => {
         const list = [...apiTodos, ...items];
 
@@ -98,18 +114,20 @@ export default function MainScreen({ navigation }) {
                 (b.updatedAt || b.createdAt || 0) -
                 (a.updatedAt || a.createdAt || 0)
         );
-
     }, [apiTodos, items, sortBy]);
 
+    // Apply filter based on completed status
     const visibleTodos = useMemo(() => {
         if (filter === 'ACTIVE') return combinedTodos.filter(t => !t.completed);
         if (filter === 'DONE') return combinedTodos.filter(t => t.completed);
         return combinedTodos;
     }, [combinedTodos, filter]);
 
+    // Counts derived from combined dataset
     const totalCount = combinedTodos.length;
     const completedCount = combinedTodos.filter(t => t.completed).length;
 
+    // Open edit modal only for Firebase todos
     const openEditModal = todo => {
         if (isApiTodo(todo)) return;
         setEditingTodoId(todo.id);
@@ -123,7 +141,7 @@ export default function MainScreen({ navigation }) {
         setEditingTodoId(null);
     };
 
-
+    // Save edited todo and update timestamp
     const saveEdit = async () => {
         if (!editText.trim()) return;
 
@@ -142,6 +160,7 @@ export default function MainScreen({ navigation }) {
         editText.trim() ===
         items.find(t => t.id === editingTodoId)?.title;
 
+    // Toggle completion only for Firebase todos
     const toggleTodoFirebase = async item => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 
@@ -154,6 +173,7 @@ export default function MainScreen({ navigation }) {
             });
     };
 
+    // Delete todo from Firestore
     const deleteTodoFirebase = async id => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         await firestore().collection('todos').doc(id).delete();
@@ -168,7 +188,7 @@ export default function MainScreen({ navigation }) {
                 </Text>
             </View>
 
-            {/* Filters */}
+            {/* Filter controls */}
             <View style={styles.filters}>
                 {['ALL', 'ACTIVE', 'DONE'].map(f => (
                     <TouchableOpacity
@@ -191,7 +211,7 @@ export default function MainScreen({ navigation }) {
                 ))}
             </View>
 
-            {/* Sorting */}
+            {/* Sorting controls */}
             <View style={{ flexDirection: 'row', marginBottom: 12 }}>
                 <TouchableOpacity onPress={() => setSortBy('RECENT')}>
                     <Text
@@ -279,6 +299,7 @@ export default function MainScreen({ navigation }) {
                 )}
             />
 
+            {/* Floating action button */}
             <TouchableOpacity
                 style={styles.fab}
                 onPress={() => navigation.navigate('AddTodo')}
@@ -286,6 +307,7 @@ export default function MainScreen({ navigation }) {
                 <Text style={styles.fabText}>＋</Text>
             </TouchableOpacity>
 
+            {/* Edit modal */}
             <Modal visible={editVisible} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
