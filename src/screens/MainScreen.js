@@ -1,316 +1,474 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  StyleSheet,
-  Modal,
-  TextInput,
+    View,
+    Text,
+    FlatList,
+    TouchableOpacity,
+    StyleSheet,
+    Modal,
+    TextInput,
+    UIManager,
+    Platform,
+    LayoutAnimation,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
-import {
-  fetchTodos,
-  toggleTodo,
-  deleteTodo,
-  editTodo,
-  setFilter,
-} from '../store/todoSlice';
+import { setFilter } from '../store/todoSlice';
+import firestore from '@react-native-firebase/firestore';
+import { setTodos } from '../store/todoSlice';
+
+if (
+    Platform.OS === 'android' &&
+    UIManager.setLayoutAnimationEnabledExperimental
+) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+const isApiTodo = item => String(item.id).startsWith('api-');
 
 export default function MainScreen({ navigation }) {
-  const dispatch = useDispatch();
-  const { items, filter } = useSelector(state => state.todos);
 
-  const [editVisible, setEditVisible] = useState(false);
-  const [editText, setEditText] = useState('');
-  const [editingTodoId, setEditingTodoId] = useState(null);
+    const dispatch = useDispatch();
+    const [apiTodos, setApiTodos] = useState([]);
+    const [sortBy, setSortBy] = useState('RECENT');
+    const { items, filter } = useSelector(state => state.todos);
 
-  useEffect(() => {
-    if (items.length === 0) {
-      dispatch(fetchTodos());
-    }
-  }, [dispatch, items.length]);
+    const [editVisible, setEditVisible] = useState(false);
+    const [editText, setEditText] = useState('');
+    const [editingTodoId, setEditingTodoId] = useState(null);
 
-  const visibleTodos = useMemo(() => {
-    if (filter === 'ACTIVE') return items.filter(t => !t.completed);
-    if (filter === 'DONE') return items.filter(t => t.completed);
-    return items;
-  }, [items, filter]);
+    useEffect(() => {
+        const fetchApiTodos = async () => {
+            try {
+                const res = await fetch(
+                    'https://jsonplaceholder.typicode.com/todos'
+                );
+                const data = await res.json();
 
-  const completedCount = items.filter(t => t.completed).length;
+                const normalized = data.map(todo => ({
+                    id: `api-${todo.id}`,
+                    title: todo.title,
+                    completed: todo.completed,
+                    source: 'api',
+                }));
 
-  const openEditModal = todo => {
-    setEditingTodoId(todo.id);
-    setEditText(todo.title);
-    setEditVisible(true);
-  };
+                setApiTodos(normalized);
+            } catch (e) {
+                console.log('API fetch error', e);
+            }
+        };
 
-  const closeModal = () => {
-    setEditVisible(false);
-    setEditText('');
-    setEditingTodoId(null);
-  };
+        fetchApiTodos();
+    }, []);
 
-  const saveEdit = () => {
-    if (!editText.trim()) return;
-    dispatch(editTodo({ id: editingTodoId, title: editText.trim() }));
-    closeModal();
-  };
+    useEffect(() => {
+        const unsubscribe = firestore()
+            .collection('todos')
+            .orderBy('createdAt', 'desc')
+            .onSnapshot(snapshot => {
+                const todos = snapshot.docs.map(doc => {
+                    const data = doc.data();
+                    return {
+                        id: doc.id,
+                        title: data.title,
+                        completed: data.completed,
+                        createdAt: data.createdAt?.toMillis() || Date.now(),
+                        updatedAt: data.updatedAt?.toMillis() || Date.now(),
+                    };
+                });
 
-  const isUnchanged =
-    editText.trim() ===
-    items.find(t => t.id === editingTodoId)?.title;
+                dispatch(setTodos(todos));
+            });
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>My Todos</Text>
-        <Text style={styles.subtitle}>
-          {items.length} total • {completedCount} completed
-        </Text>
-      </View>
+        return unsubscribe;
+    }, [dispatch]);
 
-      <View style={styles.filters}>
-        {['ALL', 'ACTIVE', 'DONE'].map(f => (
-          <TouchableOpacity
-            key={f}
-            onPress={() => dispatch(setFilter(f))}
-            style={[
-              styles.filterBtn,
-              filter === f && styles.activeFilter,
-            ]}
-          >
-            <Text
-              style={[
-                styles.filterText,
-                filter === f && styles.activeFilterText,
-              ]}
-            >
-              {f}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+    const combinedTodos = useMemo(() => {
+        const list = [...apiTodos, ...items];
 
-      <FlatList
-        data={visibleTodos}
-        keyExtractor={item => item.id.toString()}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: 120 }}
-        renderItem={({ item }) => (
-          <View style={styles.card}>
-            <TouchableOpacity
-              style={styles.checkbox}
-              onPress={() => dispatch(toggleTodo(item.id))}
-            >
-              {item.completed && <Text style={styles.check}>✓</Text>}
-            </TouchableOpacity>
+        if (sortBy === 'ID') {
+            return list.sort((a, b) => {
+                const aId = parseInt(String(a.id).replace('api-', ''), 10);
+                const bId = parseInt(String(b.id).replace('api-', ''), 10);
+                return aId - bId;
+            });
+        }
 
-            <TouchableOpacity
-              style={{ flex: 1 }}
-              onPress={() => openEditModal(item)}
-              activeOpacity={0.7}
-            >
-              <Text
-                style={[
-                  styles.todoText,
-                  item.completed && styles.completedText,
-                ]}
-                numberOfLines={2}
-              >
-                {item.title}
-              </Text>
-            </TouchableOpacity>
+        return list.sort(
+            (a, b) =>
+                (b.updatedAt || b.createdAt || 0) -
+                (a.updatedAt || a.createdAt || 0)
+        );
 
-            <TouchableOpacity
-              onPress={() => dispatch(deleteTodo(item.id))}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.delete}>✕</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      />
+    }, [apiTodos, items, sortBy]);
 
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={() => navigation.navigate('AddTodo')}
-      >
-        <Text style={styles.fabText}>＋</Text>
-      </TouchableOpacity>
+    const visibleTodos = useMemo(() => {
+        if (filter === 'ACTIVE') return combinedTodos.filter(t => !t.completed);
+        if (filter === 'DONE') return combinedTodos.filter(t => t.completed);
+        return combinedTodos;
+    }, [combinedTodos, filter]);
 
-      {/* Edit Modal */}
-      <Modal visible={editVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Edit Todo</Text>
+    const totalCount = combinedTodos.length;
+    const completedCount = combinedTodos.filter(t => t.completed).length;
 
-            <TextInput
-              value={editText}
-              onChangeText={setEditText}
-              style={styles.modalInput}
-              autoFocus
+    const openEditModal = todo => {
+        if (isApiTodo(todo)) return;
+        setEditingTodoId(todo.id);
+        setEditText(todo.title);
+        setEditVisible(true);
+    };
+
+    const closeModal = () => {
+        setEditVisible(false);
+        setEditText('');
+        setEditingTodoId(null);
+    };
+
+
+    const saveEdit = async () => {
+        if (!editText.trim()) return;
+
+        await firestore()
+            .collection('todos')
+            .doc(editingTodoId)
+            .update({
+                title: editText.trim(),
+                updatedAt: firestore.FieldValue.serverTimestamp(),
+            });
+
+        closeModal();
+    };
+
+    const isUnchanged =
+        editText.trim() ===
+        items.find(t => t.id === editingTodoId)?.title;
+
+    const toggleTodoFirebase = async item => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+
+        await firestore()
+            .collection('todos')
+            .doc(item.id)
+            .update({
+                completed: !item.completed,
+                updatedAt: firestore.FieldValue.serverTimestamp(),
+            });
+    };
+
+    const deleteTodoFirebase = async id => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        await firestore().collection('todos').doc(id).delete();
+    };
+
+    return (
+        <View style={styles.container}>
+            <View style={styles.header}>
+                <Text style={styles.title}>My Todos</Text>
+                <Text style={styles.subtitle}>
+                    {totalCount} total • {completedCount} completed
+                </Text>
+            </View>
+
+            {/* Filters */}
+            <View style={styles.filters}>
+                {['ALL', 'ACTIVE', 'DONE'].map(f => (
+                    <TouchableOpacity
+                        key={f}
+                        onPress={() => dispatch(setFilter(f))}
+                        style={[
+                            styles.filterBtn,
+                            filter === f && styles.activeFilter,
+                        ]}
+                    >
+                        <Text
+                            style={[
+                                styles.filterText,
+                                filter === f && styles.activeFilterText,
+                            ]}
+                        >
+                            {f}
+                        </Text>
+                    </TouchableOpacity>
+                ))}
+            </View>
+
+            {/* Sorting */}
+            <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+                <TouchableOpacity onPress={() => setSortBy('RECENT')}>
+                    <Text
+                        style={{
+                            marginRight: 16,
+                            fontWeight: '600',
+                            color: sortBy === 'RECENT' ? '#4F46E5' : '#6B7280',
+                        }}
+                    >
+                        Most Recent
+                    </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity onPress={() => setSortBy('ID')}>
+                    <Text
+                        style={{
+                            fontWeight: '600',
+                            color: sortBy === 'ID' ? '#4F46E5' : '#6B7280',
+                        }}
+                    >
+                        By ID
+                    </Text>
+                </TouchableOpacity>
+            </View>
+
+            <FlatList
+                data={visibleTodos}
+                keyExtractor={item => item.id.toString()}
+                contentContainerStyle={{ paddingBottom: 120 }}
+                renderItem={({ item }) => (
+                    <View style={styles.card}>
+                        <TouchableOpacity
+                            style={[
+                                styles.checkbox,
+                                isApiTodo(item) && styles.disabledCheckbox,
+                            ]}
+                            onPress={() => toggleTodoFirebase(item)}
+                            activeOpacity={isApiTodo(item) ? 1 : 0.7}
+                        >
+                            {item.completed && (
+                                <Text
+                                    style={[
+                                        styles.check,
+                                        isApiTodo(item) && styles.disabledCheck,
+                                    ]}
+                                >
+                                    ✓
+                                </Text>
+                            )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={{ flex: 1 }}
+                            onPress={() => openEditModal(item)}
+                            activeOpacity={isApiTodo(item) ? 1 : 0.7}
+                        >
+                            <Text
+                                style={[
+                                    styles.todoText,
+                                    item.completed && styles.completedText,
+                                    isApiTodo(item) && styles.apiTodoText,
+                                ]}
+                            >
+                                {item.title}
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            onPress={() => {
+                                if (isApiTodo(item)) return;
+                                deleteTodoFirebase(item.id);
+                            }}
+                            activeOpacity={isApiTodo(item) ? 1 : 0.7}
+                        >
+                            <Text
+                                style={[
+                                    styles.delete,
+                                    isApiTodo(item) && styles.disabledDelete,
+                                ]}
+                            >
+                                ✕
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
             />
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity onPress={closeModal}>
-                <Text style={styles.cancelText}>Cancel</Text>
-              </TouchableOpacity>
+            <TouchableOpacity
+                style={styles.fab}
+                onPress={() => navigation.navigate('AddTodo')}
+            >
+                <Text style={styles.fabText}>＋</Text>
+            </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={saveEdit}
-                disabled={isUnchanged}
-                style={[
-                  styles.saveBtn,
-                  isUnchanged && { opacity: 0.5 },
-                ]}
-              >
-                <Text style={styles.saveText}>Save</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+            <Modal visible={editVisible} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalCard}>
+                        <Text style={styles.modalTitle}>Edit Todo</Text>
+
+                        <TextInput
+                            value={editText}
+                            onChangeText={setEditText}
+                            style={styles.modalInput}
+                            autoFocus
+                        />
+
+                        <View style={styles.modalActions}>
+                            <TouchableOpacity onPress={closeModal}>
+                                <Text style={styles.cancelText}>Cancel</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                onPress={saveEdit}
+                                disabled={isUnchanged}
+                                style={[
+                                    styles.saveBtn,
+                                    isUnchanged && { opacity: 0.5 },
+                                ]}
+                            >
+                                <Text style={styles.saveText}>Save</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
-      </Modal>
-    </View>
-  );
+    );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F6FA',
-    paddingHorizontal: 16,
-    paddingTop: 32,
-  },
-  header: {
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  subtitle: {
-    color: '#6B7280',
-    marginTop: 4,
-  },
-  filters: {
-    flexDirection: 'row',
-    marginBottom: 12,
-  },
-  filterBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    backgroundColor: '#E5E7EB',
-    marginRight: 8,
-  },
-  activeFilter: {
-    backgroundColor: '#4F46E5',
-  },
-  filterText: {
-    color: '#374151',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  activeFilterText: {
-    color: '#FFFFFF',
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: 12,
-    marginBottom: 10,
-    elevation: 2,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#4F46E5',
-    marginRight: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  check: {
-    color: '#4F46E5',
-    fontWeight: '700',
-  },
-  todoText: {
-    color: '#111827',
-    fontSize: 15,
-  },
-  completedText: {
-    textDecorationLine: 'line-through',
-    color: '#9CA3AF',
-  },
-  delete: {
-    color: '#EF4444',
-    fontSize: 18,
-    marginLeft: 12,
-  },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#4F46E5',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 6,
-  },
-  fabText: {
-    color: '#FFFFFF',
-    fontSize: 28,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalCard: {
-    width: '85%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginBottom: 12,
-  },
-  modalInput: {
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    marginTop: 16,
-    gap: 16,
-  },
-  cancelText: {
-    color: '#6B7280',
-    fontWeight: '600',
-  },
-  saveBtn: {
-    backgroundColor: '#4F46E5',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  saveText: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
+    container: {
+        flex: 1,
+        backgroundColor: '#F5F6FA',
+        paddingHorizontal: 16,
+        paddingTop: 32,
+    },
+    header: { marginBottom: 16 },
+    title: {
+        fontSize: 26,
+        fontWeight: '700',
+        color: '#111827',
+    },
+    subtitle: {
+        marginTop: 4,
+        color: '#6B7280',
+        fontSize: 13,
+        fontWeight: '500',
+    },
+    filters: {
+        flexDirection: 'row',
+        marginBottom: 12,
+    },
+    filterBtn: {
+        paddingVertical: 6,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        backgroundColor: '#E5E7EB',
+        marginRight: 8,
+    },
+    activeFilter: {
+        backgroundColor: '#4F46E5',
+    },
+    filterText: {
+        color: '#374151',
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    activeFilterText: {
+        color: '#FFFFFF',
+    },
+    card: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#FFFFFF',
+        padding: 14,
+        borderRadius: 12,
+        marginBottom: 10,
+        elevation: 2,
+    },
+    checkbox: {
+        width: 22,
+        height: 22,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: '#4F46E5',
+        marginRight: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    disabledCheckbox: {
+        borderColor: '#D1D5DB',
+        backgroundColor: '#F3F4F6',
+    },
+    check: {
+        color: '#4F46E5',
+        fontWeight: '700',
+    },
+    disabledCheck: {
+        color: '#9CA3AF',
+    },
+    todoText: {
+        color: '#111827',
+        fontSize: 15,
+    },
+    apiTodoText: {
+        color: '#9CA3AF',
+    },
+    completedText: {
+        textDecorationLine: 'line-through',
+        color: '#9CA3AF',
+    },
+    delete: {
+        color: '#EF4444',
+        fontSize: 18,
+        marginLeft: 12,
+    },
+    disabledDelete: {
+        color: '#D1D5DB',
+    },
+    fab: {
+        position: 'absolute',
+        right: 20,
+        bottom: 20,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        backgroundColor: '#4F46E5',
+        alignItems: 'center',
+        justifyContent: 'center',
+        elevation: 6,
+    },
+    fabText: {
+        color: '#FFFFFF',
+        fontSize: 28,
+    },
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.4)',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    modalCard: {
+        width: '85%',
+        backgroundColor: '#FFFFFF',
+        borderRadius: 12,
+        padding: 16,
+    },
+    modalTitle: {
+        fontSize: 18,
+        fontWeight: '600',
+        marginBottom: 12,
+    },
+    modalInput: {
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        borderRadius: 8,
+        padding: 12,
+        fontSize: 15,
+    },
+    modalActions: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 16,
+        marginTop: 16,
+    },
+    cancelText: {
+        color: '#6B7280',
+        fontWeight: '600',
+    },
+    saveBtn: {
+        backgroundColor: '#4F46E5',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 8,
+    },
+    saveText: {
+        color: '#FFFFFF',
+        fontWeight: '600',
+    },
 });
