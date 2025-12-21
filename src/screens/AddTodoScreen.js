@@ -1,68 +1,70 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
-import { useDispatch } from 'react-redux';
-import { addTodo } from '../store/todoSlice';
+import { View, TextInput, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import firestore from '@react-native-firebase/firestore';
 
 export default function AddTodoScreen({ navigation }) {
-  const [text, setText] = useState('');
-  const dispatch = useDispatch();
+    const [title, setTitle] = useState('');
 
-  const onAdd = () => {
-    if (!text.trim()) return;
-    dispatch(addTodo(text.trim()));
-    navigation.goBack();
-  };
+    const addTodo = async () => {
+        if (!title.trim()) return;
 
-  return (
-    <View style={styles.container}>
-      <Text style={styles.title}>New Todo</Text>
+        await firestore().collection('todos').add({
+            title: title.trim(),
+            completed: false,
+            createdAt: firestore.FieldValue.serverTimestamp(),
+            updatedAt: firestore.FieldValue.serverTimestamp(),
+            source: 'user',
+        });
 
-      <TextInput
-        style={styles.input}
-        placeholder="What do you need to do?"
-        value={text}
-        onChangeText={setText}
-      />
+        navigation.goBack();
+    };
 
-      <TouchableOpacity style={styles.btn} onPress={onAdd}>
-        <Text style={styles.btnText}>Add Todo</Text>
-      </TouchableOpacity>
-    </View>
-  );
+    return (
+        <View style={styles.container}>
+            <Text style={styles.title}>New Todo</Text>
+
+            <TextInput
+                value={title}
+                onChangeText={setTitle}
+                placeholder="Enter todo"
+                style={styles.input}
+            />
+
+            <TouchableOpacity style={styles.btn} onPress={addTodo}>
+                <Text style={styles.btnText}>Add Todo</Text>
+            </TouchableOpacity>
+        </View>
+    );
 }
 
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F6FA',
-    padding: 16,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '600',
-    marginBottom: 16,
-  },
-  input: {
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: 10,
-    marginBottom: 16,
-    fontSize: 15,
-  },
-  btn: {
-    backgroundColor: '#4F46E5',
-    padding: 14,
-    borderRadius: 10,
-  },
-  btnText: {
-    color: '#FFFFFF',
-    textAlign: 'center',
-    fontWeight: '600',
-  },
+    container: {
+        flex: 1,
+        backgroundColor: '#F5F6FA',
+        padding: 16,
+    },
+    title: {
+        fontSize: 22,
+        fontWeight: '600',
+        marginBottom: 16,
+        marginTop: 25,
+    },
+    input: {
+        backgroundColor: '#FFFFFF',
+        padding: 14,
+        borderRadius: 10,
+        marginBottom: 16,
+        fontSize: 15,
+    },
+    btn: {
+        backgroundColor: '#4F46E5',
+        padding: 14,
+        borderRadius: 10,
+    },
+    btnText: {
+        color: '#FFFFFF',
+        textAlign: 'center',
+        fontWeight: '600',
+    },
 });
